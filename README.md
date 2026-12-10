@@ -1,78 +1,64 @@
-# ai-constructor-cli
+# open-unity-cli
 
-The **CLI Agent** starter of the [IT Kamianets AI Framework](https://ai.itkamianets.com) (AI ITKP):
-start here to build an AI agent that people run as a command in the terminal.
+The **openUnity** agent of the [IT Kamianets AI Framework](https://ai.itkamianets.com) (AI ITKP): it
+creates and edits Unity scenes from plain text. It runs on your computer with a local model through
+Ollama, acts in the open Unity Editor, finds models in Assetra and reads Firebase data. Built from the
+CLI Agent starter (`ai-constructor-cli`).
 
-The agent holds all the logic: chat, tasks, sessions, projects, tools and approvals work in the terminal
-with no app. Apps (the Agent App starter, the server starter, your own) drive the same agent through
-`--serve`.
+The [openUnity app](https://github.com/IT-Kamianets/open-unity.itkamianets.com) drives the same agent
+through its HTTP API (`open-unity --serve`).
 
-> Status: **works end to end** on `ai-core` 0.4: setup, chat with session and project commands, one-shot
-> tasks, the HTTP API for apps with a kept token, project folders for servers. Tested with a scripted model
-> and a real `--serve` process.
-
-## Start a new agent
+## Run
 
 ```bash
-git clone https://github.com/IT-Kamianets/ai-constructor-cli <agent-name>
-cd <agent-name>
-git remote set-url origin https://github.com/<you>/<agent-name>.git
 npm install
-npm run rename -- <agent-name> "what the agent does"
-npm start
+npm start                      # first run: finds or installs Ollama and a model, then chat
+npm start -- "add a red cube"  # one task
 ```
 
-The first run finds or installs Ollama and downloads a model that fits the computer, asking before each
-step (`MY_AGENT_PROVIDER=anthropic` uses Claude instead). Then follow [AGENTS.md](AGENTS.md): write the
-agent's prompt, rules and skills, and add the tools it needs.
+Unity needs once per project: `unity pipeline install --project-path <project>`, then open the project
+in Unity 6000.6. Point the agent at it with `OPEN_UNITY_PROJECT=<folder>` (default: the current folder).
 
-## The command
+## Serve the app
 
-```text
-my-agent                       chat in the terminal (/help lists the chat commands)
-my-agent <task...>             run one task and print the answer
-my-agent --serve [--port N]    start the HTTP API for apps (this computer only, port 53011)
-my-agent --sessions            list sessions
-my-agent --projects            list projects
-my-agent --setup               set up the model provider again
-my-agent --new-token           replace the API token apps use
-my-agent --help | --version
+```bash
+open-unity --serve --port 53013
 ```
 
-Options: `--resume <id>`, `--project <id|name>`, `--home <folder>` (default `~/.my-agent`),
-`--workspaces <folder>` (project folders, for servers), `--cors <origins>`, `--token-file <file>`,
-`--no-setup`. Environment: `MY_AGENT_PROVIDER` (`ollama` or `anthropic`), `MY_AGENT_MODEL`,
-`MY_AGENT_PORT`, `MY_AGENT_HOME`, `MY_AGENT_WORKSPACES`, `MY_AGENT_CORS_ORIGINS`, `MY_AGENT_TOKEN`.
+The API listens on this computer only. The token is kept in `~/.open-unity/token`; allowed web apps are
+`http://localhost:4200` and `https://open-unity.itkamianets.com` (`--cors` adds more).
 
-In the chat: `/new`, `/sessions`, `/resume <n|id>`, `/title <text>`, `/delete`, `/projects`,
-`/project <n|name|none>`, `/move <n|name|none>`, `/exit`.
+## Settings
 
-## With an app
+| Variable | Meaning |
+|---|---|
+| `OPEN_UNITY_PROVIDER` | `ollama` (default) or `anthropic` |
+| `OPEN_UNITY_MODEL` | model name, for example `qwen3.5:4b` |
+| `OPEN_UNITY_PROJECT` | Unity project folder |
+| `OPEN_UNITY_FIREBASE_CREDENTIALS` | service account file; turns the Firebase tools on (read only) |
+| `OPEN_UNITY_FIREBASE_WRITE` | `1` allows writes, each still approved by the user |
 
-`my-agent --serve` listens on `http://127.0.0.1:53011`, allows the Agent App in development
-(`http://localhost:4200`) and keeps its token in `~/.my-agent/token`, so the app connects again after a
-restart. Add your app's domain to `corsOrigins` in `src/config.ts` or with `--cors`.
+## Tools
 
-On a server, `ai-server` from
-[ai-constructor-server](https://github.com/IT-Kamianets/ai-constructor-server) starts the agent with the
-same flags: `my-agent --serve --port <n> --home /var/lib/ai/my-agent --workspaces /srv/ai/my-agent --no-setup`.
-Several instances can share one `--home`.
+`unity.*` (scene, objects, materials, save, undo), `assetra.*` (search, get, download), `firebase.*`
+(Firestore and Storage, optional), `files.*` (the project folder), `system.info`. Write and delete tools
+always ask the user first.
 
-## What is inside
+## Security
 
-- `src/config.ts`: everything `npm run rename` changes and every agent setting
-- `src/agent.ts`: the provider, tools and data folders (`buildAgent`)
-- `src/tools.ts`: the agent's own tools, with one example (`system.info`)
-- `src/options.ts`, `src/token.ts`, `src/cli.ts`: the command
-- `prompts/`, `rules/`, `skills/`: what makes the agent yours, as Markdown files
-- `test/`: checks that run with `npm test`
+Checked on a running `--serve` (2026-12-05):
 
-Included packages: `ai-core`, `ai-workspace` (files, and commands when turned on), `ai-ollama`,
-`ai-anthropic`. Optional: `ai-unity`, `ai-assetra`, `ai-firebase`.
+- The API listens on `127.0.0.1` only. Without a token or with a wrong one every call answers 401.
+- A browser origin gets CORS headers only if it is in the list (`config.corsOrigins` and `--cors`); any other site gets none.
+- The token is never in an API answer and, without a terminal, never in the log (only the path of its file). The token file is readable by the user, the system and administrators only.
+- Every tool declares what it touches. Writes, deletes and downloads ask the user first (tests: a refused Unity change changes nothing).
+- Firebase tools are read only and exist only when `OPEN_UNITY_FIREBASE_CREDENTIALS` is set on this computer; the service account never goes to the model or to apps.
 
-More: [constructor page](https://ai.itkamianets.com/constructors/cli),
-[build an agent](https://ai.itkamianets.com/docs/build-an-agent).
+Not checked yet: Unity tools on a real Editor, Firebase against a real project, remote access (not offered: the API stays local).
 
-## License
+## Develop
 
-MIT
+`npm test` builds and runs the tests with a scripted model. Prompts, rules and skills are Markdown in
+`prompts/`, `rules/` and `skills/`; see [AGENTS.md](AGENTS.md).
+
+License: MIT.

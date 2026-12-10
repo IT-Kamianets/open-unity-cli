@@ -4,22 +4,42 @@
  */
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentFolder, createAgent, FileProjectStore, FileSessionStore, type ProjectStore, type Provider, type SessionStore } from '@wawjs/ai-core';
+import { agentFolder, createAgent, FileProjectStore, FileSessionStore, type ProjectStore, type Provider, type SessionStore, type Tool } from '@wawjs/ai-core';
 import { anthropic } from '@wawjs/ai-anthropic';
+import { assetraTools } from '@wawjs/ai-assetra';
+import { firebaseTools } from '@wawjs/ai-firebase';
 import { ollama } from '@wawjs/ai-ollama';
+import { unityTools } from '@wawjs/ai-unity';
 import { workspaceTools } from '@wawjs/ai-workspace';
 import { config } from './config.js';
 import { tools as ownTools } from './tools.js';
+import { vroomTools } from './vroom.js';
 
 export { config };
 
 /** The package root: prompts/, rules/ and skills/ live next to dist/. */
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+/** The Unity, Assetra and Firebase tools, set up from the config and OPEN_UNITY_* variables. */
+export function domainTools(cwd: string, env: NodeJS.ProcessEnv = process.env): Tool[] {
+	const variable = (name: string) => env[`${config.envPrefix}_${name}`] || undefined;
+	const tools: Tool[] = [
+		...unityTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
+		...vroomTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
+		...assetraTools({ downloadFolder: config.assetra.downloadFolder }),
+	];
+	const credentials = variable('FIREBASE_CREDENTIALS');
+	if (credentials) {
+		tools.push(...firebaseTools({ credentials, services: config.firebase.services, readOnly: variable('FIREBASE_WRITE') !== '1' }));
+	}
+	return tools;
+}
+
 /** The model provider: Ollama (local models) or Claude, from the config or <PREFIX>_PROVIDER. */
 export function makeProvider(provider: 'ollama' | 'anthropic' = config.provider, model?: string): Provider {
 	if (provider === 'anthropic') return anthropic(model ? { model } : {});
-	return ollama({ model: model ?? 'auto' });
+	// The tool list and prompts alone take about 4000 tokens, more than Ollama's default window of 4096.
+	return ollama({ model: model ?? 'auto', options: { num_ctx: config.contextSize }, keepAlive: '10m' });
 }
 
 export interface BuildOptions {
@@ -36,18 +56,20 @@ export interface BuildOptions {
 
 export function buildAgent(options: BuildOptions = {}) {
 	const home = options.home ?? agentFolder(config.name);
+	const cwd = resolve(options.cwd ?? process.cwd());
 	return createAgent({
 		name: config.name,
 		version: config.version,
 		description: config.description,
 		provider: options.provider ?? makeProvider(),
 		// No root: the tools work in each session's folder (its project's folder, or cwd).
-		tools: [...workspaceTools(config.workspace), ...ownTools],
+		// OPEN_UNITY_VROOM_ONLY=1: the chat only drives the game (Unity and VRoom tools), with no terminal or file tools.
+		tools: [...(process.env[`${config.envPrefix}_VROOM_ONLY`] === '1' ? [] : workspaceTools(config.workspace)), ...ownTools, ...domainTools(cwd)],
 		baseDir: packageRoot,
 		prompts: config.prompts,
 		rules: config.rules,
 		skills: config.skills,
-		cwd: resolve(options.cwd ?? process.cwd()),
+		cwd,
 		maxSteps: config.maxSteps,
 		sessions: options.sessions ?? new FileSessionStore(join(home, 'sessions')),
 		projects: options.projects ?? new FileProjectStore(join(home, 'projects')),

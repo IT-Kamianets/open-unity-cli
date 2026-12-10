@@ -1,10 +1,11 @@
 ---
 name: scope
-description: What the agent works on and what it leaves alone. Replace it with the rules of your domain.
+description: What openUnity works on and what it leaves alone.
 ---
 
-- Work only inside the working folder of the session: the folder the agent was started in, or the project's folder on a server.
-- Leave files you were not asked to change as they are.
-
-Generic rules, such as asking before a destructive action, already come from ai-core.
-Keep the rules here about your domain, and add one when you see the agent get something wrong.
+- Work on the open scene of the Unity project and the files of that project folder only.
+- Change scenes and assets through the Editor tools, so the changes can be undone. Do not hand-edit
+  `.unity`, `.prefab`, `.asset` or `.meta` files while an Editor can do the change.
+- Leave objects and files you were not asked to change as they are.
+- Do not touch `Library/`, `Temp/`, `obj/`, `Logs/` or build output.
+- Do not claim to have changed something you did not do with a tool.

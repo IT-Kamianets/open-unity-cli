@@ -4,15 +4,15 @@
  */
 export const config = {
 	/** The command name, also the data folder (~/.<name>) and the agent name apps see. */
-	name: 'my-agent',
-	version: '0.0.0',
-	description: 'a command-line AI agent built on the IT Kamianets AI Framework',
-	/** Environment variables start with this: MY_AGENT_PROVIDER, MY_AGENT_MODEL, MY_AGENT_PORT and so on. */
-	envPrefix: 'MY_AGENT',
+	name: 'open-unity',
+	version: '0.1.0',
+	description: 'an AI agent that creates and edits Unity scenes from plain text, runs on the user computer with a local Ollama model',
+	/** Environment variables start with this: OPEN_UNITY_PROVIDER, OPEN_UNITY_MODEL, OPEN_UNITY_PORT and so on. */
+	envPrefix: 'OPEN_UNITY',
 	/** Where `--serve` listens unless told otherwise. The Agent App starter suggests this address. */
-	port: 53011,
-	/** Web apps allowed to call the API from a browser; add your app's domain once it is deployed. */
-	corsOrigins: ['http://localhost:4200'],
+	port: 53013,
+	/** Web apps allowed to call the API from a browser: the openUnity app in development and deployed. */
+	corsOrigins: ['http://localhost:4200', 'https://open-unity.itkamianets.com'],
 	/** The model provider unless <PREFIX>_PROVIDER says otherwise: 'ollama' (local) or 'anthropic' (Claude). */
 	provider: 'ollama' as 'ollama' | 'anthropic',
 	/**
@@ -20,6 +20,17 @@ export const config = {
 	 * deletes and commands always ask the user first. Set readOnly to offer only the read tools.
 	 */
 	workspace: { readOnly: false, commands: false },
+	/** Unity: the project folder comes from OPEN_UNITY_PROJECT, or else the session folder. */
+	unity: { command: 'unity', timeoutMs: 60_000 },
+	/** Assetra: where downloaded models go, inside the Unity project. */
+	assetra: { downloadFolder: 'Assets/Models' },
+	/**
+	 * Firebase tools turn on only when OPEN_UNITY_FIREBASE_CREDENTIALS names a service account file.
+	 * They only read unless OPEN_UNITY_FIREBASE_WRITE=1.
+	 */
+	firebase: { services: ['firestore', 'storage'] as ('firestore' | 'auth' | 'database' | 'storage')[] },
+	/** Tokens the local model can see at once. Must hold the prompts, the tools and the conversation. */
+	contextSize: 16384,
 	/** Model calls per turn before the agent stops and asks how to continue. */
 	maxSteps: 40,
 	/** Folders of Markdown files next to dist/. */

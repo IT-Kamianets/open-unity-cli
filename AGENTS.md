@@ -54,7 +54,16 @@ description: When this applies, in one line.
    users switch with `<PREFIX>_PROVIDER`. Turn on commands (`workspace.commands`) if the agent needs them. Add the tools the agent needs in `src/tools.ts`, or framework packages
    (`ai-unity`, `ai-assetra`, `ai-firebase`; install them from npm as `@wawjs/<name>`, for example `npm install @wawjs/ai-unity`).
    Test the agent with `scriptedProvider` from `ai-core/testing`, as `test/agent.test.js` does.
-4. Replace this section with what your agent does, so the next agent working here knows.
+4. Done for openUnity: see "What this agent does" below.
+
+## What this agent does
+
+openUnity creates and edits Unity scenes from plain text. Tools: `ai-unity` (scene, objects, materials, save,
+undo, through the open Editor), `ai-assetra` (search and download models), `ai-firebase` (read only, on when
+`OPEN_UNITY_FIREBASE_CREDENTIALS` is set), `ai-workspace` (files). They are wired in `src/agent.ts`
+(`domainTools`); settings are in `src/config.ts`. Skills: `unity-scene`, `assetra-models`, `firebase-data`.
+The port is 53013. The openUnity app (`open-unity.itkamianets.com`) talks to it through `--serve`.
+Next: try it on a real Unity project and add rules for what the model gets wrong.
 
 ## The command-line contract
 

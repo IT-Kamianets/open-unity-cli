@@ -14,7 +14,7 @@ const cli = (args, env = {}) => run(process.execPath, ['dist/cli.js', ...args], 
 
 test('the command prints help and its version', async () => {
 	const help = await cli(['--help']);
-	assert.match(help.stdout, /^my-agent: /);
+	assert.match(help.stdout, /^open-unity: /);
 	assert.match(help.stdout, /--serve \[--port N\]/);
 	assert.match(help.stdout, /--workspaces <folder>/);
 	const version = await cli(['--version']);
@@ -49,7 +49,7 @@ test('--serve answers the Agent App: kept token, CORS for the app, projects', as
 			child.on('exit', (code) => reject(new Error(`exited with ${code}: ${out}`)));
 		});
 		assert.match(out, /Token: in .*token/, 'not printed into logs when there is no terminal');
-		assert.match(out, /Allowed web apps: http:\/\/localhost:4200, https:\/\/app\.example/);
+		assert.match(out, /Allowed web apps: http:\/\/localhost:4200, https:\/\/open-unity\.itkamianets\.com, https:\/\/app\.example/);
 		const token = (await readFile(join(home, 'token'), 'utf8')).trim();
 		const call = (path, init = {}) => fetch(`${url}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: 'http://localhost:4200' } });
 

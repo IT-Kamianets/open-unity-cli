@@ -15,11 +15,28 @@ test('the agent loads its prompts, rules, skills and tools', async () => {
 	const agent = buildAgent({ provider: scriptedProvider([]), ...memory() });
 	const system = await agent.systemPrompt();
 	assert.ok(system.startsWith(`You are ${config.name}`));
-	assert.match(system, /You are my-agent, an assistant/);
+	assert.match(system, /You are open-unity, an assistant that creates and edits Unity scenes/);
 	assert.match(system, /## scope/);
-	assert.match(system, /- example: An example skill/);
+	assert.match(system, /- unity-scene: Reading and changing/);
 	const names = (await agent.info()).tools.map((t) => t.name).sort();
-	assert.deepEqual(names, ['files.delete', 'files.edit', 'files.list', 'files.read', 'files.search', 'files.write', 'skill.read', 'system.info']);
+	assert.deepEqual(names, [
+		'assetra.download', 'assetra.get', 'assetra.search',
+		'files.delete', 'files.edit', 'files.list', 'files.read', 'files.search', 'files.write',
+		'skill.read', 'system.info',
+		'unity.editor.undo', 'unity.material.set', 'unity.object.create', 'unity.object.delete', 'unity.object.transform', 'unity.scene.read', 'unity.scene.save',
+	]);
+});
+
+test('Firebase tools appear only when credentials are set, and only read by default', async () => {
+	const { domainTools } = await import('../dist/agent.js');
+	const base = domainTools('.', {}).map((t) => t.name);
+	assert.ok(!base.some((n) => n.startsWith('firebase.')));
+	const withFirebase = domainTools('.', { OPEN_UNITY_FIREBASE_CREDENTIALS: 'application-default' });
+	const names = withFirebase.map((t) => t.name);
+	assert.ok(names.some((n) => n.startsWith('firebase.')));
+	// Read only: nothing deletes or changes data in Firebase (a storage download writes a local file).
+	assert.ok(!names.filter((n) => n.startsWith('firebase.')).some((n) => /\.(set|update|add|delete|upload|create)/.test(n)));
+	assert.ok(withFirebase.filter((t) => t.name.startsWith('firebase.')).every((t) => !t.access.includes('delete')));
 });
 
 test('a task runs end to end with the workspace tools in the current folder', async () => {
@@ -62,4 +79,25 @@ test('system.info answers without asking', async () => {
 	const call = result.events.find((e) => e.type === 'tool_call');
 	assert.equal(call.needsApproval, false);
 	assert.match(result.events.find((e) => e.type === 'tool_result').output, /"os"|"platform"/);
+});
+
+test('a Unity tool without a ready Editor answers with the reason instead of failing the turn', async () => {
+	const provider = scriptedProvider([toolStep('unity.scene.read', {}), textStep('The Editor is not ready.')]);
+	const agent = buildAgent({ provider, ...memory(), cwd: projectRoot });
+	const result = await agent.run('what is in the scene?');
+	const answer = result.events.find((e) => e.type === 'tool_result');
+	assert.equal(answer.tool, 'unity.scene.read');
+	assert.match(answer.output, /unity|editor|project/i);
+	assert.equal(result.text, 'The Editor is not ready.');
+	assert.equal(result.stopReason, 'end');
+});
+
+test('Unity write tools ask the user first and a refusal changes nothing', async () => {
+	const provider = scriptedProvider([toolStep('unity.object.create', { primitive: 'Cube', name: 'Cube' }), textStep('Understood.')]);
+	const agent = buildAgent({ provider, ...memory(), cwd: projectRoot });
+	let asked = '';
+	const result = await agent.run('add a cube', { approve: async (request) => ((asked = request.summary), { approved: false }) });
+	assert.ok(asked, 'the user was asked');
+	const answer = result.events.find((e) => e.type === 'tool_result');
+	assert.equal(answer.isError, true);
 });

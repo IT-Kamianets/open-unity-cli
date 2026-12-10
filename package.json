@@ -1,11 +1,11 @@
 {
-  "name": "my-agent-cli",
+  "name": "open-unity-cli",
   "version": "0.0.0",
-  "description": "A command-line AI agent built on the IT Kamianets AI Framework (AI ITKP). Rename it after cloning.",
+  "description": "openUnity CLI agent: creates and edits Unity scenes from plain text, with Unity, Assetra and Firebase tools, on the IT Kamianets AI Framework.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "my-agent": "./dist/cli.js"
+    "open-unity": "./dist/cli.js"
   },
   "files": [
     "dist",
@@ -23,7 +23,8 @@
     "ai",
     "cli",
     "itkamianets",
-    "ai-itkp"
+    "ai-itkp",
+    "unity"
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
@@ -38,8 +39,19 @@
   },
   "dependencies": {
     "@wawjs/ai-anthropic": "^0.1.2",
+    "@wawjs/ai-assetra": "^0.1.1",
     "@wawjs/ai-core": "^0.4.2",
+    "@wawjs/ai-firebase": "^0.1.1",
     "@wawjs/ai-ollama": "^0.1.2",
+    "@wawjs/ai-unity": "^0.1.1",
     "@wawjs/ai-workspace": "^0.2.1"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IT-Kamianets/open-unity-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IT-Kamianets/open-unity-cli/issues"
+  },
+  "homepage": "https://github.com/IT-Kamianets/open-unity-cli#readme"
 }
