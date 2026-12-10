@@ -24,6 +24,7 @@ test('the agent loads its prompts, rules, skills and tools', async () => {
 		'files.delete', 'files.edit', 'files.list', 'files.read', 'files.search', 'files.write',
 		'skill.read', 'system.info',
 		'unity.editor.undo', 'unity.material.set', 'unity.object.create', 'unity.object.delete', 'unity.object.transform', 'unity.scene.read', 'unity.scene.save',
+		'vroom.furniture.list', 'vroom.furniture.place', 'vroom.furniture.remove', 'vroom.project.open', 'vroom.projects.list',
 	]);
 });
 
