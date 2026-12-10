@@ -23,10 +23,12 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** The Unity, Assetra and Firebase tools, set up from the config and OPEN_UNITY_* variables. */
 export function domainTools(cwd: string, env: NodeJS.ProcessEnv = process.env): Tool[] {
 	const variable = (name: string) => env[`${config.envPrefix}_${name}`] || undefined;
+	// VROOM_ONLY=1: the chat only drives the game, so it gets the VRoom tools and no general Unity scene or asset tools.
+	const vroomOnly = variable('VROOM_ONLY') === '1';
 	const tools: Tool[] = [
-		...unityTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
+		...(vroomOnly ? [] : unityTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity })),
 		...vroomTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
-		...assetraTools({ downloadFolder: config.assetra.downloadFolder }),
+		...(vroomOnly ? [] : assetraTools({ downloadFolder: config.assetra.downloadFolder })),
 	];
 	const credentials = variable('FIREBASE_CREDENTIALS');
 	if (credentials) {

@@ -7,7 +7,9 @@ description: Putting furniture in the apartments of the VRoom game (armchair, so
 
 The user may have many VRoom projects (apartments), and you work on one at a time: the one that is open in the game.
 
-Steps:
+FAST PATH (use it whenever the message starts with `[VRoom project: NAME]`): do NOT call `vroom.projects.list` or `vroom.project.open`. Call ONE tool: `vroom.furniture.place` or `vroom.furniture.remove`, with `project` = NAME, `room` and `near` as the user said them. To move a piece that already stands there ("перемісти", "пересунь") use `vroom.furniture.move` with `room` and `near`; never place a second one. Remove only ONE piece per request, once. Then answer in one or two lines: what you did and where (use the tool's answer). Never repeat a tool call that succeeded.
+
+Slow path (no project line):
 
 1. Call `vroom.projects.list` first. It shows every project and which one is open.
 2. Choose the project:
