@@ -63,7 +63,8 @@ export function buildAgent(options: BuildOptions = {}) {
 		description: config.description,
 		provider: options.provider ?? makeProvider(),
 		// No root: the tools work in each session's folder (its project's folder, or cwd).
-		tools: [...workspaceTools(config.workspace), ...ownTools, ...domainTools(cwd)],
+		// OPEN_UNITY_VROOM_ONLY=1: the chat only drives the game (Unity and VRoom tools), with no terminal or file tools.
+		tools: [...(process.env[`${config.envPrefix}_VROOM_ONLY`] === '1' ? [] : workspaceTools(config.workspace)), ...ownTools, ...domainTools(cwd)],
 		baseDir: packageRoot,
 		prompts: config.prompts,
 		rules: config.rules,

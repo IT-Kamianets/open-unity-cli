@@ -54,17 +54,19 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 					query: { type: 'string', minLength: 1 },
 					x: { type: 'number' },
 					z: { type: 'number' },
-					angle: { type: 'number', description: 'Turn in degrees around the vertical axis. Default 0.' },
+					room: { type: 'string', description: 'The room by its name on the plan, as the user said it (for example "Коридор", "Зал", "кухня"). Leave out when the user named no room.' },
+						near: { type: 'string', description: 'Where in the room, in the user\'s words: near a window ("біля вікна"), a door, a wall, in a corner, or the middle. Leave out when not said.' },
+						angle: { type: 'number', description: 'Turn in degrees around the vertical axis. Leave out: by a wall the piece turns its front to the room.' },
 				},
 				required: ['query'],
 				additionalProperties: false,
 			},
 			access: ['write'],
 			summary: (i: { query: string }) => `Put "${i.query}" in the VRoom apartment`,
-			run: async (input: { query: string; x?: number; z?: number; angle?: number }, { signal }) => {
+			run: async (input: { query: string; room?: string; near?: string; x?: number; z?: number; angle?: number }, { signal }) => {
 				const hasPoint = input.x !== undefined && input.z !== undefined;
 				const started = await run(
-					`${FIND}\nb.RemotePlace(${cs(input.query)}, ${hasPoint ? 'true' : 'false'}, ${num(input.x ?? 0)}, ${num(input.z ?? 0)}, ${num(input.angle ?? 0)});\nreturn "started";`,
+					`${FIND}\nb.RemotePlaceAt(${cs(input.query)}, ${cs(input.room ?? '')}, ${cs(input.near ?? '')}, ${hasPoint ? 'true' : 'false'}, ${num(input.x ?? 0)}, ${num(input.z ?? 0)}, ${num(input.angle ?? 0)}, ${input.angle !== undefined ? 'true' : 'false'});\nreturn "started";`,
 					signal,
 				);
 				if (started.startsWith('error:')) return { output: started.slice(6).trim(), isError: true };
