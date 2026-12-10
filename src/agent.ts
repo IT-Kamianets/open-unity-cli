@@ -13,6 +13,7 @@ import { unityTools } from '@wawjs/ai-unity';
 import { workspaceTools } from '@wawjs/ai-workspace';
 import { config } from './config.js';
 import { tools as ownTools } from './tools.js';
+import { vroomTools } from './vroom.js';
 
 export { config };
 
@@ -24,6 +25,7 @@ export function domainTools(cwd: string, env: NodeJS.ProcessEnv = process.env): 
 	const variable = (name: string) => env[`${config.envPrefix}_${name}`] || undefined;
 	const tools: Tool[] = [
 		...unityTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
+		...vroomTools({ project: resolve(variable('PROJECT') ?? cwd), ...config.unity }),
 		...assetraTools({ downloadFolder: config.assetra.downloadFolder }),
 	];
 	const credentials = variable('FIREBASE_CREDENTIALS');
