@@ -59,7 +59,7 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 				type: 'object',
 				properties: {
 						query: { type: 'string', minLength: 1 },
-						project: { type: 'string', description: 'The name from the line [VRoom project: NAME] at the start of the message. VRoom opens that project first when it is not open. Leave out when there is no such line.' },$2x: { type: 'number' },
+						project: { type: 'string', description: 'The name from the line [VRoom project: NAME] at the start of the message. VRoom opens that project first when it is not open. Leave out when there is no such line.' },
 						x: { type: 'number' },
 						z: { type: 'number' },
 						room: { type: 'string', description: 'The room by its name on the plan, as the user said it (for example "Коридор", "Зал", "кухня"). Leave out when the user named no room.' },
