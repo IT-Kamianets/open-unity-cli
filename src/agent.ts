@@ -59,6 +59,9 @@ export interface BuildOptions {
 export function buildAgent(options: BuildOptions = {}) {
 	const home = options.home ?? agentFolder(config.name);
 	const cwd = resolve(options.cwd ?? process.cwd());
+	const vroomOnly = process.env[`${config.envPrefix}_VROOM_ONLY`] === '1';
+	const agentTools = [...(vroomOnly ? [] : workspaceTools(config.workspace)), ...ownTools, ...domainTools(cwd)];
+
 	return createAgent({
 		name: config.name,
 		version: config.version,
@@ -66,7 +69,9 @@ export function buildAgent(options: BuildOptions = {}) {
 		provider: options.provider ?? makeProvider(),
 		// No root: the tools work in each session's folder (its project's folder, or cwd).
 		// OPEN_UNITY_VROOM_ONLY=1: the chat only drives the game (Unity and VRoom tools), with no terminal or file tools.
-		tools: [...(process.env[`${config.envPrefix}_VROOM_ONLY`] === '1' ? [] : workspaceTools(config.workspace)), ...ownTools, ...domainTools(cwd)],
+		tools: agentTools,
+		// In the chat that only drives the game, placing, moving and removing furniture is the whole job: no question for every piece.
+		...(vroomOnly ? { permissions: { trustedTools: agentTools.map((tool) => tool.name).filter((name) => name.startsWith('vroom.')) } } : {}),
 		baseDir: packageRoot,
 		prompts: config.prompts,
 		rules: config.rules,
