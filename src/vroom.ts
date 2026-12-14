@@ -20,7 +20,11 @@ if (b == null) return "error: VRoom не запущено. Натисніть Pl
 
 export function vroomTools(options: VRoomOptions): Tool[] {
 	const client = editorClient(options);
-	const text = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
+	const text = (value: unknown): string => {
+		// The Unity CLI may hand back its whole answer ({ success, result, ... }): the snippet's own value is `result`.
+		if (value && typeof value === 'object' && !Array.isArray(value) && 'result' in value) return text((value as { result: unknown }).result);
+		return typeof value === 'string' ? value : JSON.stringify(value);
+	};
 
 	async function run(code: string, signal?: AbortSignal): Promise<string> {
 		try {
