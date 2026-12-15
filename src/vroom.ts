@@ -67,7 +67,7 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 						x: { type: 'number' },
 						z: { type: 'number' },
 						room: { type: 'string', description: 'The room by its name on the plan, as the user said it (for example "Коридор", "Зал", "кухня"). Leave out when the user named no room.' },
-						near: { type: 'string', description: 'Where in the room, in the user\'s words: near a window ("біля вікна"), a door, a wall, in a corner, or the middle. Leave out when not said.' },
+						near: { type: 'string', description: 'Where in the room, in the user\'s words: near a window ("біля вікна"), a door, a wall, in a corner, or the middle, or beside something on the side the camera shows: "ліворуч від вікна", "праворуч від столу", "ближче до камери". Pass the whole phrase as the user said it. Leave out when not said.' },
 						angle: { type: 'number', description: 'Turn in degrees around the vertical axis. Leave out: by a wall the piece turns its front to the room.' },
 					},
 				required: ['query'],
@@ -119,32 +119,57 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 					query: { type: 'string', minLength: 1 },
 					project: { type: 'string', description: 'The name from the line [VRoom project: NAME] at the start of the message. Leave out when there is no such line.' },
 					room: { type: 'string', description: 'The room the piece goes to, as the user said it.' },
-					near: { type: 'string', description: 'Where in the room, in the user\'s words ("біля вікна", "у куті", "посередині").' },
+					near: { type: 'string', description: 'Where in the room, in the user\'s words ("біля вікна", "у куті", "посередині", "ліворуч від вікна", "праворуч від столу": pass the whole phrase as the user said it).' },
 					from_room: { type: 'string', description: 'The room the piece stands in now, only when the user said it.' },
+					turn: { type: 'number', description: 'Turn the piece by this many degrees: 90 for "поверни іншим боком" / "розверни" / "поверни" (the other side), 180 for "навпаки", -90 for the other direction. With no room and no near the piece turns where it stands. Leave out when the user did not ask to turn it.' },
 				},
 				required: ['query'],
 				additionalProperties: false,
 			},
 			access: ['write'],
 			summary: (i: { query: string }) => `Move "${i.query}" in the VRoom apartment`,
-			run: async (input: { query: string; project?: string; room?: string; near?: string; from_room?: string }, { signal }) => {
+			run: async (input: { query: string; project?: string; room?: string; near?: string; from_room?: string; turn?: number }, { signal }) => {
 				const problem = await ensureProject(input.project, signal);
 				if (problem) return { output: problem, isError: true };
-				const answer = await run(`${FIND}\nb.RemoteMoveAt(${cs(input.query)}, ${cs(input.from_room ?? '')}, ${cs(input.room ?? '')}, ${cs(input.near ?? '')});\nreturn b.RemoteStatus;`, signal);
+				const answer = await run(`${FIND}\nb.RemoteMoveAt(${cs(input.query)}, ${cs(input.from_room ?? '')}, ${cs(input.room ?? '')}, ${cs(input.near ?? '')}, ${num(input.turn ?? 0)}, ${input.turn !== undefined ? 'true' : 'false'});\nreturn b.RemoteStatus;`, signal);
+				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
+				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+			},
+		}),
+		defineTool({
+			name: 'vroom.furniture.rotate',
+			description:
+				'Turns a piece of furniture that stands in the VRoom apartment, where it stands (use it for "поверни", "розверни", "повернути іншим боком", "rotate"). `query` names the piece (one plain word, for example "стіл|table"). `degrees` is required: 90 for "іншим боком" or "на 90 градусів", 180 for "навпаки" or "на 180", -90 for the other direction; the number the user says wins. It does not move the piece to another place.',
+			input: {
+				type: 'object',
+				properties: {
+					query: { type: 'string', minLength: 1 },
+					degrees: { type: 'number', description: 'How many degrees to turn: 90, 180, -90 or the number the user said.' },
+					project: { type: 'string', description: 'The name from the line [VRoom project: NAME]. Leave out when there is no such line.' },
+				},
+				required: ['query', 'degrees'],
+				additionalProperties: false,
+			},
+			access: ['write'],
+			summary: (i: { query: string }) => `Turn "${i.query}" in the VRoom apartment`,
+			run: async (input: { query: string; degrees: number; project?: string }, { signal }) => {
+				const problem = await ensureProject(input.project, signal);
+				if (problem) return { output: problem, isError: true };
+				const answer = await run(`${FIND}\nb.RemoteMoveAt(${cs(input.query)}, "", "", "", ${num(input.degrees)}, true);\nreturn b.RemoteStatus;`, signal);
 				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
 				return { output: answer.replace(/^error:/, '').trim(), isError: true };
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.remove',
-			description: 'Removes ONE piece of furniture from the VRoom apartment: the last placed one that fits the words (separated by |). When the user names a room ("видали крісло з залу"), pass it in room so only a piece in that room is removed. Call it once per request.',
-					input: { type: 'object', properties: { query: { type: 'string', minLength: 1 }, room: { type: 'string', description: 'The room the piece stands in, as the user said it. Leave out when not said.' }, project: { type: 'string', description: 'The name from the line [VRoom project: NAME]. Leave out when there is no such line.' } }, required: ['query'], additionalProperties: false },
+			description: 'Removes ONE piece of furniture from the VRoom apartment: the last placed one that fits the words (separated by |). When the user names a room ("видали крісло з залу"), pass it in room so only a piece in that room is removed. Pass only the NAME of the piece in query (for example "стіл|table"), never its coordinates. Set all to true when the user says "всі" / "усі" / "all" ("видали всі столи"): then every piece that fits is removed in ONE call. Call it once per request.',
+					input: { type: 'object', properties: { query: { type: 'string', minLength: 1 }, all: { type: 'boolean', description: 'true to remove every piece that fits ("видали всі столи"); leave out to remove one.' }, room: { type: 'string', description: 'The room the piece stands in, as the user said it. Leave out when not said.' }, project: { type: 'string', description: 'The name from the line [VRoom project: NAME]. Leave out when there is no such line.' } }, required: ['query'], additionalProperties: false },
 			access: ['delete'],
 			summary: (i: { query: string }) => `Remove "${i.query}" from the VRoom apartment`,
-			run: async (input: { query: string; room?: string; project?: string }, { signal }) => {
+			run: async (input: { query: string; room?: string; project?: string; all?: boolean }, { signal }) => {
 					const problem = await ensureProject(input.project, signal);
 					if (problem) return { output: problem, isError: true };
-					const answer = await run(`${FIND}\nb.RemoteRemoveIn(${cs(input.query)}, ${cs(input.room ?? '')});\nreturn b.RemoteStatus;`, signal);
+					const answer = await run(`${FIND}\nb.RemoteRemoveIn(${cs(input.query)}, ${cs(input.room ?? '')}, ${input.all ? 'true' : 'false'});\nreturn b.RemoteStatus;`, signal);
 				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
 				return { output: answer.replace(/^error:/, '').trim(), isError: true };
 			},
