@@ -41,7 +41,9 @@ export function domainTools(cwd: string, env: NodeJS.ProcessEnv = process.env): 
 export function makeProvider(provider: 'ollama' | 'anthropic' = config.provider, model?: string): Provider {
 	if (provider === 'anthropic') return anthropic(model ? { model } : {});
 	// The tool list and prompts alone take about 4000 tokens, more than Ollama's default window of 4096.
-	return ollama({ model: model ?? 'auto', options: { num_ctx: config.contextSize }, keepAlive: '10m' });
+	// <PREFIX>_CONTEXT shrinks it for a bigger model that must fit in a small video memory (for example 8192).
+	const context = Number(process.env[`${config.envPrefix}_CONTEXT`]) || config.contextSize;
+	return ollama({ model: model ?? 'auto', options: { num_ctx: context }, keepAlive: '10m' });
 }
 
 export interface BuildOptions {
