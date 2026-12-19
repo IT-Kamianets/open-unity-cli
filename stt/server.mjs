@@ -76,6 +76,8 @@ function reply(response, status, body) {
 	response.end(JSON.stringify(body));
 }
 
+let turn = Promise.resolve();
+
 const server = http.createServer(async (request, response) => {
 	try {
 		if (token && request.headers.authorization !== `Bearer ${token}`) {
@@ -104,7 +106,17 @@ const server = http.createServer(async (request, response) => {
 
 			const samples = decodeWav(Buffer.concat(chunks));
 			const language = LANGUAGES[url.searchParams.get('lang') ?? ''];
-			const output = await (await load())(samples, { ...(language ? { language } : {}), task: 'transcribe' });
+			// one recording at a time: the live preview and the final text must not run the model together
+				let gone = false;
+				response.on('close', () => { gone = true; });
+				// a request the client has dropped (the live preview, once the recording is over) is skipped instead of run
+				const run = turn.then(async () => {
+					if (gone) throw new Error('cancelled');
+
+					return (await load())(samples, { ...(language ? { language } : {}), task: 'transcribe' });
+				});
+				turn = run.catch(() => undefined);
+				const output = await run;
 
 			return reply(response, 200, { text: String(output.text ?? '').trim() });
 		}
