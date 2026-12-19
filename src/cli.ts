@@ -3,7 +3,10 @@
  * The command. Everything the agent can do works here in the terminal; apps reach the same agent
  * through `--serve`.
  */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import type { Agent, ApprovalRequest, SetupIO } from '@wawjs/ai-core';
 import { buildAgent, config, makeProvider } from './agent.js';
 import { HELP, parseOptions, UsageError } from './options.js';
@@ -24,6 +27,20 @@ const setupIO: SetupIO = {
 	info: (message) => console.log(message),
 	progress: (label, percent) => process.stdout.write(`\r${label}: ${percent.toFixed(1)}%${percent >= 100 ? '\n' : ''}`),
 };
+
+/**
+ * The offline speech recogniser for the voice input of VRoom (`stt/`, Whisper). It starts with the agent when its packages
+ * are installed (`npm install` in `stt/`), shares the agent's token and stops with it. Without them voice input is simply off.
+ */
+function startSpeech(token: string): ChildProcess | undefined {
+	const folder = fileURLToPath(new URL('../stt/', import.meta.url));
+
+	if (!existsSync(`${folder}node_modules`)) return undefined;
+	const child = spawn(process.execPath, ['server.mjs'], { cwd: folder, env: { ...process.env, OPEN_UNITY_TOKEN: token }, stdio: 'inherit', windowsHide: true });
+
+	child.on('error', (error) => console.warn(`Warning: the speech recogniser did not start: ${error.message}`));
+	return child;
+}
 
 /** A project by id or name; a name that does not exist yet becomes a new project. */
 async function projectId(agent: Agent, ref: string | undefined): Promise<string | undefined> {
@@ -80,7 +97,12 @@ async function main(args: string[]): Promise<void> {
 		console.log(process.stdout.isTTY ? `Token: ${server.token}` : `Token: in ${options.tokenFile}`);
 		console.log(`Allowed web apps: ${options.corsOrigins.join(', ') || 'none'}`);
 		if (options.workspaces) console.log(`Project folders: ${options.workspaces}`);
-		const stop = () => void server.close().then(() => process.exit(0));
+		const speech = startSpeech(server.token);
+		if (speech) console.log('Voice input: starting the speech recogniser (stt) on http://127.0.0.1:53014');
+		const stop = () => {
+			speech?.kill();
+			void server.close().then(() => process.exit(0));
+		};
 		process.on('SIGINT', stop);
 		process.on('SIGTERM', stop);
 		return;

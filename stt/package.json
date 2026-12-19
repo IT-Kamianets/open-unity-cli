@@ -1,0 +1,13 @@
+{
+	"name": "open-unity-stt",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Offline speech to text (Whisper) for the voice input of VRoom, started by the openUnity agent.",
+	"type": "module",
+	"scripts": {
+		"start": "node server.mjs"
+	},
+	"dependencies": {
+		"@huggingface/transformers": "^4.3.2"
+	}
+}
