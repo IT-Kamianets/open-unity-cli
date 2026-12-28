@@ -42,8 +42,16 @@ test('words are a task; flags and environment fill the rest', () => {
 	assert.equal(parseOptions([], { [`${P}_PORT`]: '7000', [`${P}_HOME`]: 'h' }).port, 7000);
 });
 
+test('--ai alone asks which AI answers, with a name it switches', () => {
+	assert.equal(parseOptions(['--ai'], {}).mode, 'ai');
+	assert.equal(parseOptions(['--ai'], {}).ai, undefined);
+	assert.equal(parseOptions(['--ai', 'claude', '--home', 'x'], {}).ai, 'claude');
+	assert.equal(parseOptions(['--ai=local'], {}).ai, 'local');
+	assert.equal(parseOptions(['--ai', '--home', 'x'], {}).ai, undefined);
+});
+
 test('mistakes are usage errors', () => {
-	for (const args of [['--port'], ['--serve', '--setup'], ['--nope'], ['--serve', 'task'], ['--port', '99999']]) {
+	for (const args of [['--port'], ['--serve', '--setup'], ['--nope'], ['--serve', 'task'], ['--port', '99999'], ['--ai', 'gpt'], ['--ai', 'claude', '--serve']]) {
 		assert.throws(() => parseOptions(args, {}), UsageError, args.join(' '));
 	}
 	assert.throws(() => parseOptions([], { [`${P}_PROVIDER`]: 'gpt' }), UsageError);

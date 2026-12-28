@@ -33,6 +33,19 @@ test('--sessions and --projects read the data folder', async () => {
 	}
 });
 
+test('--ai tells which AI answers and switches to the own Claude and back', async () => {
+	const home = await mkdtemp(join(tmpdir(), 'cli-ai-'));
+	try {
+		const ai = async (...args) => (await cli(['--ai', ...args, '--home', home], { OPEN_UNITY_CLAUDE_COMMAND: join(projectRoot, 'test', 'fake-claude.mjs'), OPEN_UNITY_MODEL: 'own-model' })).stdout;
+		assert.match(await ai(), /^Answers: ollama, own-model\nYour Claude: not signed in/);
+		assert.match(await ai('claude'), /Sign in to your Claude account[^]*Answers: your Claude \(someone@example\.com, pro\)/);
+		assert.match(await ai(), /^Answers: your Claude/);
+		assert.match(await ai('local'), /^Answers: ollama, own-model\nYour Claude: signed in/);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
 test('--serve answers the Agent App: kept token, CORS for the app, projects', async () => {
 	const home = await mkdtemp(join(tmpdir(), 'cli-serve-'));
 	const child = spawn(process.execPath, ['dist/cli.js', '--serve', '--port', '0', '--home', home, '--no-setup', '--cors', 'https://app.example'], {

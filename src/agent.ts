@@ -11,6 +11,8 @@ import { firebaseTools } from '@wawjs/ai-firebase';
 import { ollama } from '@wawjs/ai-ollama';
 import { unityTools } from '@wawjs/ai-unity';
 import { workspaceTools } from '@wawjs/ai-workspace';
+import { Ai } from './ai.js';
+import { ClaudeCode, UKRAINIAN } from './claude-code.js';
 import { config } from './config.js';
 import { tools as ownTools } from './tools.js';
 import { vroomTools } from './vroom.js';
@@ -65,6 +67,23 @@ export function makeProvider(provider: 'ollama' | 'anthropic' = config.provider,
 		setup: (io) => local.setup!(io),
 		chat: (request) => local.chat({ ...request, messages: lastTurns(request.messages), ...(model ? { model } : {}) }),
 	});
+}
+
+/**
+ * The agent's own model together with the person's own Claude (`claude-code.ts`): the person chooses in the app or with `--ai`.
+ * <PREFIX>_CLAUDE_MODEL (sonnet, opus or haiku) and <PREFIX>_CLAUDE_EFFORT change what Claude uses of the subscription.
+ */
+export function makeAi(home: string, local: Provider, env: NodeJS.ProcessEnv = process.env): Ai {
+	const variable = (name: string) => env[`${config.envPrefix}_${name}`] || undefined;
+	const claude = new ClaudeCode({
+		home,
+		model: variable('CLAUDE_MODEL'),
+		effort: variable('CLAUDE_EFFORT'),
+		command: variable('CLAUDE_COMMAND'),
+		// What Claude cannot do is told in the chat of VRoom, which is in Ukrainian.
+		...(variable('VROOM_ONLY') === '1' ? { texts: UKRAINIAN } : { turns: 12 }),
+	});
+	return new Ai(local, claude, home);
 }
 
 /**
