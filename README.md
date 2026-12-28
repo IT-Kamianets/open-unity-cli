@@ -28,6 +28,22 @@ open-unity --serve --port 53013
 The API listens on this computer only. The token is kept in `~/.open-unity/token`; allowed web apps are
 `http://localhost:4200` and `https://open-unity.itkamianets.com` (`--cors` adds more).
 
+## Your own Claude
+
+The free model on the computer answers by default. A person with a Claude subscription (Pro, Max or Team) can switch to it, and back:
+
+```bash
+open-unity --ai           # which AI answers now
+open-unity --ai claude    # your Claude: installs Claude Code if needed, opens Claude's sign-in in the browser
+open-unity --ai local     # the free model again
+```
+
+- The agent runs the official, unmodified Claude Code (`@anthropic-ai/claude-code` from npm, or the one that is already on the computer).
+  It keeps its own sign-in in `~/.open-unity/claude`; the agent never sees a password or a token, and another Claude Code of the same person is not touched.
+- Every person signs in to their own account on their own computer. Requests use the limits of that subscription, and the chat and what the tools answer go to Anthropic.
+- Claude gets only the tools of this agent, with the same questions to the user: no files, commands, web, settings, hooks or connectors of Claude Code.
+- Apps switch over a small API two ports up (53015, same token, this computer only); the routes are at the top of `src/ai.ts`. VRoom has the switch above its chat.
+
 ## Settings
 
 | Variable | Meaning |
@@ -37,6 +53,8 @@ The API listens on this computer only. The token is kept in `~/.open-unity/token
 | `OPEN_UNITY_THINK` | `0` turns the thinking of the model off: much faster on a small video card |
 | `OPEN_UNITY_CONTEXT` | how many tokens the local model sees at once; `8192` leaves more video memory for the model |
 | `OPEN_UNITY_VROOM_ONLY` | `1`: the chat only drives VRoom, with one short instruction (`vroom/system.md`) and only the VRoom tools |
+| `OPEN_UNITY_CLAUDE_MODEL` | `sonnet` (default), `opus` or `haiku`, for your own Claude |
+| `OPEN_UNITY_CLAUDE_EFFORT` | how long Claude thinks: `low` (default), `medium`, `high`; more uses more of the subscription |
 | `OPEN_UNITY_PROJECT` | Unity project folder |
 | `OPEN_UNITY_FIREBASE_CREDENTIALS` | service account file; turns the Firebase tools on (read only) |
 | `OPEN_UNITY_FIREBASE_WRITE` | `1` allows writes, each still approved by the user |

@@ -8,7 +8,7 @@ import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { config } from './config.js';
 
-export type Mode = 'chat' | 'task' | 'serve' | 'setup' | 'sessions' | 'projects' | 'new-token' | 'help' | 'version';
+export type Mode = 'chat' | 'task' | 'serve' | 'setup' | 'ai' | 'sessions' | 'projects' | 'new-token' | 'help' | 'version';
 
 export interface CliOptions {
 	mode: Mode;
@@ -26,6 +26,8 @@ export interface CliOptions {
 	token?: string;
 	provider: 'ollama' | 'anthropic';
 	model?: string;
+	/** Switch to the agent's own model or to the person's own Claude (`--ai`); without it `--ai` only tells which one answers. */
+	ai?: 'local' | 'claude';
 	/** Continue this session (chat). */
 	resume?: string;
 	/** Work in this project, by id or name (chat, task). */
@@ -40,6 +42,7 @@ const VALUE_FLAGS = new Set(['--port', '--home', '--workspaces', '--cors', '--to
 const MODE_FLAGS: Record<string, Mode> = {
 	'--serve': 'serve',
 	'--setup': 'setup',
+	'--ai': 'ai',
 	'--sessions': 'sessions',
 	'--projects': 'projects',
 	'--new-token': 'new-token',
@@ -72,6 +75,11 @@ export function parseOptions(args: string[], env: NodeJS.ProcessEnv = process.en
 			mode = MODE_FLAGS[flag];
 			// The 0.x form `--serve 53011` still works.
 			if (flag === '--serve' && /^\d+$/.test(args[i + 1] ?? '')) values['--port'] = args[++i];
+			if (flag === '--ai') {
+				const choice = inline ?? (args[i + 1]?.startsWith('--') ? undefined : args[++i]);
+				if (choice !== undefined && choice !== 'local' && choice !== 'claude') throw new UsageError('--ai takes local or claude.');
+				if (choice) values['--ai'] = choice;
+			}
 		} else if (VALUE_FLAGS.has(flag)) {
 			const value = inline ?? args[++i];
 			if (value === undefined || value.startsWith('--')) throw new UsageError(`${flag} needs a value.`);
@@ -102,6 +110,7 @@ export function parseOptions(args: string[], env: NodeJS.ProcessEnv = process.en
 		...(variable('TOKEN') ? { token: variable('TOKEN') } : {}),
 		provider,
 		...(variable('MODEL') ? { model: variable('MODEL') } : {}),
+		...(values['--ai'] ? { ai: values['--ai'] as 'local' | 'claude' } : {}),
 		...(values['--resume'] ? { resume: values['--resume'] } : {}),
 		...(values['--project'] ? { project: values['--project'] } : {}),
 		setup,
@@ -117,6 +126,7 @@ Usage:
   ${config.name} --sessions            list sessions
   ${config.name} --projects            list projects
   ${config.name} --setup               set up the model provider again
+  ${config.name} --ai [local|claude]   which AI answers: the agent's own model, or your own Claude subscription
   ${config.name} --new-token           replace the API token apps use
   ${config.name} --help | --version
 
@@ -131,4 +141,4 @@ Options:
 
 Environment: ${config.envPrefix}_PROVIDER (ollama or anthropic), ${config.envPrefix}_MODEL, ${config.envPrefix}_PORT,
 ${config.envPrefix}_HOME, ${config.envPrefix}_WORKSPACES, ${config.envPrefix}_CORS_ORIGINS, ${config.envPrefix}_TOKEN.
-Claude needs ANTHROPIC_API_KEY.`;
+Claude over the API needs ANTHROPIC_API_KEY; your own Claude subscription needs no key (--ai claude).`;

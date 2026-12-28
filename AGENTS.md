@@ -25,13 +25,15 @@ use the agent through `--serve`. Add a feature here (or in a framework package),
 | `src/agent.ts` | `makeProvider()`, `buildAgent()`: tools (ai-workspace plus `src/tools.ts`), knowledge, file stores under the data folder. |
 | `src/tools.ts` | The agent's own tools; `system.info` is an example of a read-only tool. |
 | `src/options.ts` | Flags and environment variables (`parseOptions`), the help text. The flags are a contract (see below). |
+| `src/ai.ts` | Which AI answers: the agent's own model or the person's own Claude; the choice in `<home>/ai.json` and the API for apps (port + 2). |
+| `src/claude-code.ts` | The person's own Claude through the official Claude Code: install, sign-in, one run per request, the agent's tools over MCP. |
 | `src/token.ts` | `loadToken`: the API token from the environment or `<home>/token` (owner-only file). |
 | `src/cli.ts` | The command: chat, one task, `--serve`, lists, setup, new token. |
 | `scripts/rename.mjs` | `npm run rename -- <name> ["description"]`. |
 | `prompts/` | The system prompt and other prompts, as Markdown with a header. |
 | `rules/` | Rules of the agent's domain, one Markdown file each. |
 | `skills/<name>/SKILL.md` | One folder per skill, with any files it needs. |
-| `test/` | `knowledge.test.js` (Markdown headers), `agent.test.js` (scripted model), `options.test.js` (flags, token), `cli.test.js` (the real command and `--serve`). |
+| `test/` | `knowledge.test.js` (Markdown headers), `agent.test.js` (scripted model), `options.test.js` (flags, token), `cli.test.js` (the real command and `--serve`), `ai.test.js` and `claude-code.test.js` (with `fake-claude.mjs` in place of Claude Code). |
 
 Every Markdown file in `prompts/`, `rules/` and `skills/` starts with a header:
 
@@ -63,6 +65,11 @@ undo, through the open Editor), `ai-assetra` (search and download models), `ai-f
 `OPEN_UNITY_FIREBASE_CREDENTIALS` is set), `ai-workspace` (files). They are wired in `src/agent.ts`
 (`domainTools`); settings are in `src/config.ts`. Skills: `unity-scene`, `assetra-models`, `firebase-data`.
 The port is 53013. The openUnity app (`open-unity.itkamianets.com`) talks to it through `--serve`.
+
+**The person's own Claude.** Only the official Claude Code may use a Claude subscription, so keep these: it is run unmodified, every
+person signs in on Claude's own page, and the agent never shows a Claude sign-in form, reads or stores a Claude password or token, or
+shares one account between people. Claude Code gets the agent's tools only (`--tools ""`, `--strict-mcp-config`, `--setting-sources ""`).
+
 Next: try it on a real Unity project and add rules for what the model gets wrong.
 
 ## The command-line contract

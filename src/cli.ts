@@ -9,7 +9,8 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import type { Agent, ApprovalRequest, SetupIO } from '@wawjs/ai-core';
-import { buildAgent, config, makeProvider, warmUp } from './agent.js';
+import { buildAgent, config, makeAi, makeProvider, warmUp } from './agent.js';
+import { serveAi, type Ai } from './ai.js';
 import { HELP, parseOptions, UsageError } from './options.js';
 import { loadToken } from './token.js';
 
@@ -61,6 +62,29 @@ function rememberLaunch(home: string): void {
 	}
 }
 
+/** `--ai`: tells which AI answers, or switches to the other one; for Claude it installs Claude Code and signs in first, if needed. */
+async function chooseAi(ai: Ai, use: 'local' | 'claude' | undefined): Promise<void> {
+	if (use === 'local') await ai.choose('local');
+	if (use === 'claude') {
+		let claude = await ai.claude.status(true);
+		if (claude.state === 'not_installed') {
+			const yes = await setupIO.confirm('Claude Code, the official program of Anthropic, is not on this computer. Download it from npm (about 330 MB on the disk)?');
+			if (!yes) throw new Error('Claude Code is needed to use your Claude subscription.');
+			await ai.claude.install();
+			claude = await ai.claude.status(true);
+		}
+		if (claude.state !== 'ready') {
+			console.log('Sign in to your Claude account in the browser window that opens.');
+			claude = await ai.claude.login();
+		}
+		if (claude.state !== 'ready') throw new Error((await ai.claude.status()).problem ?? 'You are not signed in to Claude.');
+		await ai.choose('claude');
+	}
+	const { use: now, local, claude } = await ai.status();
+	console.log(`Answers: ${now === 'claude' ? `your Claude (${[claude.email, claude.plan].filter(Boolean).join(', ') || claude.state})` : `${local.provider}, ${local.model}`}`);
+	if (now === 'local') console.log(`Your Claude: ${claude.state === 'ready' ? 'signed in' : claude.state === 'not_installed' ? 'not installed' : 'not signed in'} (switch with --ai claude)`);
+}
+
 /** A project by id or name; a name that does not exist yet becomes a new project. */
 async function projectId(agent: Agent, ref: string | undefined): Promise<string | undefined> {
 	if (!ref) return undefined;
@@ -80,7 +104,9 @@ async function main(args: string[]): Promise<void> {
 		return void console.log(`A new token is in ${options.tokenFile}. Apps need it to connect again.`);
 	}
 
-	const agent = buildAgent({ provider: makeProvider(options.provider, options.model), home: options.home, workspaces: options.workspaces });
+	const ai = makeAi(options.home, makeProvider(options.provider, options.model));
+	if (options.mode === 'ai') return chooseAi(ai, options.ai);
+	const agent = buildAgent({ provider: ai.provider, home: options.home, workspaces: options.workspaces });
 
 	if (options.mode === 'sessions') {
 		const sessions = await agent.sessions.list();
@@ -117,11 +143,28 @@ async function main(args: string[]): Promise<void> {
 		console.log(`Allowed web apps: ${options.corsOrigins.join(', ') || 'none'}`);
 		if (options.workspaces) console.log(`Project folders: ${options.workspaces}`);
 		rememberLaunch(options.home);
-		if (options.provider === 'ollama' && process.env[`${config.envPrefix}_VROOM_ONLY`] === '1') void warmUp(agent);
+		// The app's switch between this model and the person's own Claude: two ports up, after the speech recogniser. The chat works without it too.
+		const choice = await serveAi(ai, { port: options.port ? options.port + 2 : 0, token, corsOrigins: options.corsOrigins }).catch((error: Error) => {
+			console.warn(`Warning: the choice of the AI is not available to apps: ${error.message}`);
+		});
+		if (choice) console.log(`Choice of the AI: ${choice.url}`);
+		const warm = () => {
+			if (ai.use === 'local' && options.provider === 'ollama' && process.env[`${config.envPrefix}_VROOM_ONLY`] === '1') void warmUp(agent);
+		};
+		warm();
+		// Started with Claude, the agent did not look after its own model yet.
+		let ready = !options.setup || ai.use === 'local';
+		ai.onUse = async (use) => {
+			if (use !== 'local') return;
+			if (!ready) await Promise.resolve(ai.local.setup?.(setupIO)).then(() => (ready = true)).catch((error) => console.warn(`Warning: the model provider is not ready: ${error instanceof Error ? error.message : String(error)}`));
+			warm();
+		};
 		const speech = startSpeech(server.token);
 		if (speech) console.log('Voice input: starting the speech recogniser (stt) on http://127.0.0.1:53014');
 		const stop = () => {
 			speech?.kill();
+			choice?.close();
+			ai.claude.close();
 			void server.close().then(() => process.exit(0));
 		};
 		process.on('SIGINT', stop);
