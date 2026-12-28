@@ -37,4 +37,6 @@ export const config = {
 	prompts: 'prompts',
 	rules: 'rules',
 	skills: 'skills',
+	/** Used instead of the three above when OPEN_UNITY_VROOM_ONLY=1: one short instruction, because a local model reads it before every answer. */
+	vroom: 'vroom',
 };

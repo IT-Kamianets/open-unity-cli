@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +50,9 @@ test('--serve answers the Agent App: kept token, CORS for the app, projects', as
 			child.on('exit', (code) => reject(new Error(`exited with ${code}: ${out}`)));
 		});
 		assert.match(out, /Token: in .*token/, 'not printed into logs when there is no terminal');
+		// VRoom starts the agent from this file: a trial in another folder leaves the user's own one alone.
+		for (let i = 0; i < 50 && !existsSync(join(home, 'agent.json')); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal(JSON.parse(await readFile(join(home, 'agent.json'), 'utf8')).folder, projectRoot.replace(/[\\/]$/, ''));
 		assert.match(out, /Allowed web apps: http:\/\/localhost:4200, https:\/\/open-unity\.itkamianets\.com, https:\/\/app\.example/);
 		const token = (await readFile(join(home, 'token'), 'utf8')).trim();
 		const call = (path, init = {}) => fetch(`${url}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: 'http://localhost:4200' } });

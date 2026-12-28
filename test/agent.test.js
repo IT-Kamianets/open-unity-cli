@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MemoryProjectStore, MemorySessionStore } from '@wawjs/ai-core';
 import { scriptedProvider, textStep, toolStep } from '@wawjs/ai-core/testing';
-import { buildAgent, config } from '../dist/agent.js';
+import { buildAgent, config, lastTurns } from '../dist/agent.js';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const memory = () => ({ sessions: new MemorySessionStore(), projects: new MemoryProjectStore() });
@@ -26,6 +26,29 @@ test('the agent loads its prompts, rules, skills and tools', async () => {
 		'unity.editor.undo', 'unity.material.set', 'unity.object.create', 'unity.object.delete', 'unity.object.transform', 'unity.scene.read', 'unity.scene.save',
 		'vroom.catalog.list', 'vroom.furniture.list', 'vroom.furniture.move', 'vroom.furniture.place', 'vroom.furniture.remove', 'vroom.furniture.rotate', 'vroom.furniture.tidy', 'vroom.project.open', 'vroom.projects.list',
 	]);
+});
+
+test('the chat that only drives VRoom gets one short instruction and only the VRoom tools', async () => {
+	process.env.OPEN_UNITY_VROOM_ONLY = '1';
+	try {
+		const agent = buildAgent({ provider: scriptedProvider([]), ...memory() });
+		const system = await agent.systemPrompt();
+		assert.match(system, /You arrange furniture in the apartment open in VRoom/);
+		assert.doesNotMatch(system, /Firebase|assetra|# Skills/i);
+		const { tools } = await agent.info();
+		assert.ok(tools.every((t) => t.name.startsWith('vroom.')), 'only VRoom tools');
+		// A local model reads all of this before its first answer: on a small video card every 1000 characters cost seconds.
+		const length = system.length + JSON.stringify(tools).length;
+		assert.ok(length < 9000, `the instruction and the tools take ${length} characters`);
+	} finally {
+		delete process.env.OPEN_UNITY_VROOM_ONLY;
+	}
+});
+
+test('the VRoom chat sends the model only the last three requests, each with its tool calls and answers', () => {
+	const chat = [1, 2, 3, 4].flatMap((n) => ['user', 'assistant', 'tool', 'assistant'].map((role) => ({ role, n })));
+	assert.deepEqual(lastTurns(chat), chat.slice(4));
+	assert.equal(lastTurns(chat.slice(8)).length, 8);
 });
 
 test('Firebase tools appear only when credentials are set, and only read by default', async () => {

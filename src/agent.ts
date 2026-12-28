@@ -4,7 +4,7 @@
  */
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentFolder, createAgent, FileProjectStore, FileSessionStore, type ProjectStore, type Provider, type SessionStore, type Tool } from '@wawjs/ai-core';
+import { agentFolder, createAgent, defineProvider, FileProjectStore, FileSessionStore, type ProjectStore, type Provider, type SessionStore, type Tool } from '@wawjs/ai-core';
 import { anthropic } from '@wawjs/ai-anthropic';
 import { assetraTools } from '@wawjs/ai-assetra';
 import { firebaseTools } from '@wawjs/ai-firebase';
@@ -37,13 +37,51 @@ export function domainTools(cwd: string, env: NodeJS.ProcessEnv = process.env): 
 	return tools;
 }
 
+/**
+ * The end of a long chat: the current request and the two before it (enough for "так" and "перемісти його"). VRoom tells the state of the
+ * apartment through its tools, so older messages help nothing, and a local model needs a minute or more to read a long chat again.
+ */
+export function lastTurns<T extends { role: string }>(messages: T[], turns = 3): T[] {
+	const starts = messages.flatMap((message, i) => (message.role === 'user' ? [i] : []));
+	return starts.length > turns ? messages.slice(starts[starts.length - turns]) : messages;
+}
+
 /** The model provider: Ollama (local models) or Claude, from the config or <PREFIX>_PROVIDER. */
 export function makeProvider(provider: 'ollama' | 'anthropic' = config.provider, model?: string): Provider {
 	if (provider === 'anthropic') return anthropic(model ? { model } : {});
 	// The tool list and prompts alone take about 4000 tokens, more than Ollama's default window of 4096.
 	// <PREFIX>_CONTEXT shrinks it for a bigger model that must fit in a small video memory (for example 8192).
 	const context = Number(process.env[`${config.envPrefix}_CONTEXT`]) || config.contextSize;
-	return ollama({ model: model ?? 'auto', options: { num_ctx: context }, keepAlive: '10m' });
+	// <PREFIX>_THINK=0 answers at once: on a small video card a thinking model spends minutes before the first tool call.
+	const quick = process.env[`${config.envPrefix}_THINK`] === '0';
+	const vroomOnly = process.env[`${config.envPrefix}_VROOM_ONLY`] === '1';
+	const local = ollama({ model: model ?? 'auto', options: { num_ctx: context }, keepAlive: vroomOnly ? '30m' : '10m', ...(quick ? { think: false } : {}) });
+	if (!vroomOnly) return local;
+	// A chat remembers the model it was started with. Here the settings choose: otherwise an old chat would go on with a slow model.
+	return defineProvider({
+		name: local.name,
+		model: local.model,
+		models: () => local.models!(),
+		setup: (io) => local.setup!(io),
+		chat: (request) => local.chat({ ...request, messages: lastTurns(request.messages), ...(model ? { model } : {}) }),
+	});
+}
+
+/**
+ * Lets the local model read the instruction and the tools before the first message comes. That reading takes most of the first answer
+ * (half a minute on a 4 GB video card); Ollama keeps what it has read, so the user does not wait for it.
+ */
+export async function warmUp(agent: ReturnType<typeof buildAgent>): Promise<void> {
+	const stop = new AbortController();
+	try {
+		const { system, specs } = await agent.ready();
+		const messages = [{ id: 'warm-up', role: 'user' as const, content: [{ type: 'text' as const, text: 'ok' }], createdAt: new Date().toISOString() }];
+		for await (const _chunk of agent.provider.chat({ system, messages, tools: specs, signal: stop.signal })) break;
+	} catch {
+		// The first message will tell what is wrong with the model.
+	} finally {
+		stop.abort();
+	}
 }
 
 export interface BuildOptions {
@@ -62,7 +100,7 @@ export function buildAgent(options: BuildOptions = {}) {
 	const home = options.home ?? agentFolder(config.name);
 	const cwd = resolve(options.cwd ?? process.cwd());
 	const vroomOnly = process.env[`${config.envPrefix}_VROOM_ONLY`] === '1';
-	const agentTools = [...(vroomOnly ? [] : workspaceTools(config.workspace)), ...ownTools, ...domainTools(cwd)];
+	const agentTools = [...(vroomOnly ? [] : [...workspaceTools(config.workspace), ...ownTools]), ...domainTools(cwd)];
 
 	return createAgent({
 		name: config.name,
@@ -75,9 +113,8 @@ export function buildAgent(options: BuildOptions = {}) {
 		// In the chat that only drives the game, placing, moving and removing furniture is the whole job: no question for every piece.
 		...(vroomOnly ? { permissions: { trustedTools: agentTools.map((tool) => tool.name).filter((name) => name.startsWith('vroom.')) } } : {}),
 		baseDir: packageRoot,
-		prompts: config.prompts,
-		rules: config.rules,
-		skills: config.skills,
+		// The chat that only drives the game has one short instruction: nothing about Unity scenes, Firebase or files.
+		...(vroomOnly ? { prompts: config.vroom } : { prompts: config.prompts, rules: config.rules, skills: config.skills }),
 		cwd,
 		maxSteps: config.maxSteps,
 		sessions: options.sessions ?? new FileSessionStore(join(home, 'sessions')),

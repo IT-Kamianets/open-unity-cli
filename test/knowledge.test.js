@@ -24,7 +24,7 @@ function header(text) {
 	);
 }
 
-for (const folder of [config.prompts, config.rules, config.skills]) {
+for (const folder of [config.prompts, config.rules, config.skills, config.vroom]) {
 	test(`every Markdown file in ${folder}/ has a header with name and description`, async () => {
 		const files = await markdownFiles(folder);
 		assert.ok(files.length > 0, `${folder}/ has no Markdown files`);

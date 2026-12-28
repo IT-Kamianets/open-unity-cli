@@ -5,12 +5,11 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import type { Agent, ApprovalRequest, SetupIO } from '@wawjs/ai-core';
-import { buildAgent, config, makeProvider } from './agent.js';
+import { buildAgent, config, makeProvider, warmUp } from './agent.js';
 import { HELP, parseOptions, UsageError } from './options.js';
 import { loadToken } from './token.js';
 
@@ -45,14 +44,15 @@ function startSpeech(token: string): ChildProcess | undefined {
 }
 
 /**
- * Remembers where the agent lives and how it was started (its OPEN_UNITY_* settings), in `~/.open-unity/agent.json`.
+ * Remembers where the agent lives and how it was started (its OPEN_UNITY_* settings), in `agent.json` of its data folder (`~/.open-unity`).
  * VRoom reads it to start the agent by itself when the editor is opened without the launcher.
  */
-function rememberLaunch(): void {
+function rememberLaunch(home: string): void {
 	try {
 		const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key.startsWith('OPEN_UNITY_') && value));
 		const folder = fileURLToPath(new URL('../', import.meta.url)).replace(/[\\/]$/, '');
-		const file = join(homedir(), '.open-unity', 'agent.json');
+		// The data folder of this run: a trial with its own --home must not replace the settings the real agent is started with.
+		const file = join(home, 'agent.json');
 
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, JSON.stringify({ folder, env }, null, 2), { mode: 0o600 });
@@ -116,8 +116,9 @@ async function main(args: string[]): Promise<void> {
 		console.log(process.stdout.isTTY ? `Token: ${server.token}` : `Token: in ${options.tokenFile}`);
 		console.log(`Allowed web apps: ${options.corsOrigins.join(', ') || 'none'}`);
 		if (options.workspaces) console.log(`Project folders: ${options.workspaces}`);
-		rememberLaunch();
-			const speech = startSpeech(server.token);
+		rememberLaunch(options.home);
+		if (options.provider === 'ollama' && process.env[`${config.envPrefix}_VROOM_ONLY`] === '1') void warmUp(agent);
+		const speech = startSpeech(server.token);
 		if (speech) console.log('Voice input: starting the speech recogniser (stt) on http://127.0.0.1:53014');
 		const stop = () => {
 			speech?.kill();

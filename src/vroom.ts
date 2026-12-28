@@ -1,7 +1,7 @@
 /**
- * VRoom tools: put furniture in the apartment of the running VRoom game from a chat message. They call the public
- * methods of `ApartmentWallBuilder` (Assets/VRoom/Scripts/ApartmentWallBuilder.Remote.cs in the VRoom project) in the
- * open Unity Editor, so the game has to be running (Play Mode) with a project open and its walls built.
+ * VRoom tools: put furniture in the apartment of the running VRoom from a chat message. They call the public methods of
+ * `ApartmentWallBuilder` (Assets/VRoom/Scripts/ApartmentWallBuilder.Remote.cs in the VRoom project) in the VRoom program or
+ * in the open Unity Editor (vroom-game.ts), so VRoom has to be running with a project open and its walls built.
  */
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -9,19 +9,21 @@ import { homedir, tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
 import { defineTool, type Tool } from '@wawjs/ai-core';
-import { editorClient, UnityError } from '@wawjs/ai-unity';
+import { vroomGame, type VRoomGameOptions } from './vroom-game.js';
 
-export interface VRoomOptions {
-	project: string;
-	command?: string;
-	timeoutMs?: number;
+/** The word about a door that would be blocked, as VRoom counts it. */
+const openings = (blocking: string | undefined) => (blocking === 'allow' ? 1 : blocking === 'never' ? 2 : 0);
+
+/** VRoom's "ok: ...", "error: ..." or "ask: ..." as the answer of a tool. */
+function reply(answer: string, nothing = 'NOTHING WAS PLACED.'): { output: string; isError?: boolean } {
+	if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
+	// VRoom needs the user's word first (the best place is in the way of a door): nothing was changed, the model asks the user.
+	if (answer.startsWith('ask:')) return { output: `${nothing} ${answer.slice(4).trim()}` };
+	return { output: answer.replace(/^error:/, '').trim(), isError: true };
 }
 
-const cs = (value: string) => `@"${value.replaceAll('"', '""')}"`;
-const num = (n: number) => `${Number.isFinite(n) ? n : 0}f`.replace(/^(-?)\./, '$10.');
-
-const FIND = `var b = UnityEngine.Object.FindFirstObjectByType<VRoom.ApartmentWallBuilder>();
-if (b == null) return "error: VRoom не запущено. Натисніть Play у Unity, відкрийте проект і побудуйте стіни квартири.";`;
+/** The lists come as they are; only "error: ..." is a failure. */
+const listed = (answer: string) => (answer.startsWith('error:') ? { output: answer.slice(6).trim(), isError: true } : answer);
 
 const VISION_MODEL = process.env.OPEN_UNITY_VISION_MODEL ?? 'qwen2.5vl:3b';
 const OLLAMA = process.env.OLLAMA_HOST?.startsWith('http') ? process.env.OLLAMA_HOST : 'http://127.0.0.1:11434';
@@ -117,41 +119,13 @@ async function describeByPhotos(list: string, signal?: AbortSignal): Promise<str
 	return lines.map((line) => (labels[line.image] ? `${line.text} [photo shows: ${labels[line.image]}]` : line.text)).join('\n');
 }
 
-export function vroomTools(options: VRoomOptions): Tool[] {
-	const client = editorClient(options);
-	const text = (value: unknown): string => {
-		// The Unity CLI may hand back its whole answer ({ success, result, ... }): the snippet's own value is `result`.
-		if (value && typeof value === 'object' && !Array.isArray(value) && 'result' in value) return text((value as { result: unknown }).result);
-		return typeof value === 'string' ? value : JSON.stringify(value);
-	};
-
-	async function run(code: string, signal?: AbortSignal): Promise<string> {
-		try {
-			return text(await client.eval(code, signal));
-		} catch (error) {
-			if (error instanceof UnityError) return `error: ${error.message}`;
-			throw error;
-		}
-	}
-
-	/** Waits for the command that VRoom runs in the background (it downloads the model first). */
-	async function result(signal?: AbortSignal): Promise<{ output: string; isError?: boolean }> {
-		for (let i = 0; i < 40; i++) {
-			// A background Editor updates the game slowly: ask it for an update so the download can go on.
-			const status = await run(`${FIND}\nUnityEditor.EditorApplication.QueuePlayerLoopUpdate();\nreturn b.RemoteStatus;`, signal);
-			if (status.startsWith('ok:')) return { output: status.slice(3).trim() };
-			if (status.startsWith('error:')) return { output: status.slice(6).trim(), isError: true };
-			// VRoom needs the user's word first (the best place is in the way of a door): nothing was changed, the model asks the user.
-			if (status.startsWith('ask:')) return { output: `NOTHING WAS PLACED. ${status.slice(4).trim()}` };
-			await new Promise((resolve) => setTimeout(resolve, 1000));
-		}
-		return { output: 'VRoom did not answer in time. The game may be busy or not in Play Mode: tell the user to check the Unity window and try again.', isError: true };
-	}
+export function vroomTools(options: VRoomGameOptions): Tool[] {
+	const game = vroomGame(options);
 
 	/** Opens the project named in the chat (VRoom forgives spellings) when it is not the open one; null when it is fine. */
 	async function ensureProject(name: string | undefined, signal?: AbortSignal): Promise<string | null> {
 		if (!name || !name.trim()) return null;
-		const answer = await run(`${FIND}\nb.RemoteEnsureProject(${cs(name)});\nreturn b.RemoteStatus;`, signal);
+		const answer = await game.send({ command: 'ensure', name }, signal);
 		return answer.startsWith('ok:') ? null : answer.replace(/^error:/, '').trim();
 	}
 
@@ -159,20 +133,21 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 		defineTool({
 			name: 'vroom.furniture.place',
 			description:
-				'Puts a piece of furniture in the apartment of the running VRoom game. `query` is the words to look for in the VRoom catalog, separated by | (give the Ukrainian and the English word, for example "крісло|armchair"). The piece goes to the nearest free place around the point (x, z) in meters, or the middle of the apartment when no point is given. VRoom must be in Play Mode with a project open and its walls built.',
+				'Puts ONE new piece of furniture in the apartment, in the nearest free place that fits the words.',
 			input: {
 				type: 'object',
 				properties: {
-						query: { type: 'string', minLength: 1 },
-						project: { type: 'string', description: 'The name from the line [VRoom project: NAME] at the start of the message. VRoom opens that project first when it is not open. Leave out when there is no such line.' },
-						x: { type: 'number', description: 'Meters. Only when the user gave coordinates; never 0 as a filler, and never together with room or near.' },
-						z: { type: 'number', description: 'Meters. Only when the user gave coordinates; never 0 as a filler, and never together with room or near.' },
-						room: { type: 'string', description: 'The room by its name on the plan, as the user said it (for example "Коридор", "Зал", "кухня"). Leave out when the user named no room.' },
-						near: { type: 'string', description: 'Where in the room, in the user\'s words: near a window ("біля вікна"), a door, a wall, in a corner, or the middle, or beside something on the side the camera shows: "ліворуч від вікна", "праворуч від столу", "ближче до камери". Pass the whole phrase as the user said it. Leave out when not said.' },
-						angle: { type: 'number', description: 'Turn in degrees around the vertical axis. Leave out: by a wall the piece turns its front to the room.' },
-						blocking: { type: 'string', enum: ['ask', 'allow', 'never'], description: 'Leave out (= ask). When the tool answers that the best place is in the way of a door or a window and asks you to check with the user: after "так" call again with "allow", after "ні" with "never".' },
+						query: { type: 'string', minLength: 1, description: 'Its name, Ukrainian|English: "стілець|chair"' },
+						project: { type: 'string', description: 'NAME of the [VRoom project: NAME] line' },
+						x: { type: 'number', description: 'Meters, only when the user gave coordinates' },
+						z: { type: 'number', description: 'Meters, only when the user gave coordinates' },
+						room: { type: 'string', description: 'The room in the user\'s words' },
+						near: { type: 'string', description: 'Where, the whole phrase of the user, "" when not said: "біля вікна", "у куті", "ліворуч від столу"' },
+						angle: { type: 'number', description: 'Degrees, only when the user said them' },
+						blocking: { type: 'string', enum: ['ask', 'allow', 'never'], description: 'Only after the user answered the question about a door: "так" = allow, "ні" = never' },
 					},
-				required: ['query'],
+				// `near` is required, so a small model cannot quietly drop "біля стіни": without it the call comes back to be corrected.
+				required: ['query', 'near'],
 				additionalProperties: false,
 			},
 			access: ['write'],
@@ -185,51 +160,56 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 					const hasPoint = input.x !== undefined && input.z !== undefined && !named && !(input.x === 0 && input.z === 0);
 					// 0 is what a small model writes for "no angle"; a real turn is made with vroom.furniture.rotate.
 					const hasAngle = input.angle !== undefined && input.angle !== 0;
-				const started = await run(
-					`${FIND}\nb.RemoteOpenings = ${input.blocking === 'allow' ? 1 : input.blocking === 'never' ? 2 : 0};\nb.RemotePlaceAt(${cs(input.query)}, ${cs(input.room ?? '')}, ${cs(input.near ?? '')}, ${hasPoint ? 'true' : 'false'}, ${num(input.x ?? 0)}, ${num(input.z ?? 0)}, ${num(hasAngle ? (input.angle as number) : 0)}, ${hasAngle ? 'true' : 'false'});\nreturn "started";`,
-					signal,
+				return reply(
+					await game.send(
+						{
+							command: 'place',
+							query: input.query,
+							room: input.room ?? '',
+							near: input.near ?? '',
+							...(hasPoint ? { x: input.x as number, z: input.z as number } : {}),
+							...(hasAngle ? { angle: input.angle as number } : {}),
+							openings: openings(input.blocking),
+						},
+						signal,
+					),
 				);
-				if (started.startsWith('error:')) return { output: started.slice(6).trim(), isError: true };
-				return result(signal);
 			},
 		}),
 		defineTool({
 			name: 'vroom.projects.list',
-			description: 'Lists the projects (apartments) of the user in VRoom, with the number of walls and which one is open now. Call it before changing anything, and ask the user which project to work on when there are several and they did not name one.',
+			description: 'Lists the apartments of the user and which one is open. Only when the message has no [VRoom project: NAME] line.',
 			input: { type: 'object', additionalProperties: false },
 			access: ['read'],
 			run: async (_input: unknown, { signal }) => {
-				const answer = await run(`${FIND}\nreturn b.RemoteProjects();`, signal);
-				return answer.startsWith('error:') ? { output: answer.slice(6).trim(), isError: true } : answer;
+				return listed(await game.send({ command: 'projects' }, signal));
 			},
 		}),
 		defineTool({
 			name: 'vroom.project.open',
-			description: 'Opens a VRoom project (apartment) by its name, so the next furniture goes into it. The name may be a part of the full name.',
+			description: 'Opens an apartment by its name (a part of it is enough). Only when the message has no [VRoom project: NAME] line.',
 			input: { type: 'object', properties: { name: { type: 'string', minLength: 1 } }, required: ['name'], additionalProperties: false },
 			access: ['write'],
 			summary: (i: { name: string }) => `Open the VRoom project "${i.name}"`,
 			run: async (input: { name: string }, { signal }) => {
-				const answer = await run(`${FIND}\nb.RemoteOpenProject(${cs(input.name)});\nreturn b.RemoteStatus;`, signal);
-				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
-				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+				return reply(await game.send({ command: 'open', name: input.name }, signal));
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.move',
 			description:
-				'Moves a piece of furniture that already stands in the VRoom apartment (use it for "перемісти", "пересунь", "move"). `query` names the piece. `room` is the room it should end up in and `near` the place in it (near a window, a door, a wall, a corner, the middle), as the user said them; `from_room` only when the user says which room the piece is in now. If there is no free place the piece stays where it was.',
+				'Moves a piece that already stands in the apartment to another room or place. It never adds a piece.',
 			input: {
 				type: 'object',
 				properties: {
-					query: { type: 'string', minLength: 1 },
-					project: { type: 'string', description: 'The name from the line [VRoom project: NAME] at the start of the message. Leave out when there is no such line.' },
-					room: { type: 'string', description: 'The room the piece goes to, as the user said it.' },
-					near: { type: 'string', description: 'Where in the room, in the user\'s words ("біля вікна", "у куті", "посередині", "ліворуч від вікна", "праворуч від столу": pass the whole phrase as the user said it).' },
-					from_room: { type: 'string', description: 'The room the piece stands in now, only when the user said it.' },
-					turn: { type: 'number', description: 'Turn the piece by this many degrees: 90 for "поверни іншим боком" / "розверни" / "поверни" (the other side), 180 for "навпаки", -90 for the other direction. With no room and no near the piece turns where it stands. Leave out when the user did not ask to turn it.' },
+					query: { type: 'string', minLength: 1, description: 'Its name, Ukrainian|English: "стілець|chair"' },
+					project: { type: 'string', description: 'NAME of the [VRoom project: NAME] line' },
+					room: { type: 'string', description: 'The room in the user\'s words' },
+					near: { type: 'string', description: 'Where, the whole phrase of the user, "" when not said: "біля вікна", "у куті", "ліворуч від столу"' },
+					from_room: { type: 'string', description: 'The room it stands in now, only when said' },
+					turn: { type: 'number', description: 'Degrees to turn it as well, only when asked' },
 				},
-				required: ['query'],
+				required: ['query', 'near'],
 				additionalProperties: false,
 			},
 			access: ['write'],
@@ -237,21 +217,24 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 			run: async (input: { query: string; project?: string; room?: string; near?: string; from_room?: string; turn?: number }, { signal }) => {
 				const problem = await ensureProject(input.project, signal);
 				if (problem) return { output: problem, isError: true };
-				const answer = await run(`${FIND}\nb.RemoteMoveAt(${cs(input.query)}, ${cs(input.from_room ?? '')}, ${cs(input.room ?? '')}, ${cs(input.near ?? '')}, ${num(input.turn ?? 0)}, ${input.turn !== undefined ? 'true' : 'false'});\nreturn b.RemoteStatus;`, signal);
-				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
-				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+				return reply(
+					await game.send(
+						{ command: 'move', query: input.query, from: input.from_room ?? '', room: input.room ?? '', near: input.near ?? '', ...(input.turn !== undefined ? { turn: input.turn } : {}) },
+						signal,
+					),
+				);
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.rotate',
 			description:
-				'Turns a piece of furniture that stands in the VRoom apartment, where it stands (use it for "поверни", "розверни", "повернути іншим боком", "rotate"). `query` names the piece (one plain word, for example "стіл|table"). `degrees` is required: 90 for "іншим боком" or "на 90 градусів", 180 for "навпаки" or "на 180", -90 for the other direction; the number the user says wins. It does not move the piece to another place.',
+				'Turns a piece where it stands.',
 			input: {
 				type: 'object',
 				properties: {
-					query: { type: 'string', minLength: 1 },
-					degrees: { type: 'number', description: 'How many degrees to turn: 90, 180, -90 or the number the user said.' },
-					project: { type: 'string', description: 'The name from the line [VRoom project: NAME]. Leave out when there is no such line.' },
+					query: { type: 'string', minLength: 1, description: 'Its name, Ukrainian|English: "стілець|chair"' },
+					degrees: { type: 'number', description: '90 for "іншим боком" or when no number is said, 180 only for "навпаки", -90 the other way' },
+					project: { type: 'string', description: 'NAME of the [VRoom project: NAME] line' },
 				},
 				required: ['query', 'degrees'],
 				additionalProperties: false,
@@ -261,36 +244,32 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 			run: async (input: { query: string; degrees: number; project?: string }, { signal }) => {
 				const problem = await ensureProject(input.project, signal);
 				if (problem) return { output: problem, isError: true };
-				const answer = await run(`${FIND}\nb.RemoteMoveAt(${cs(input.query)}, "", "", "", ${num(input.degrees)}, true);\nreturn b.RemoteStatus;`, signal);
-				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
-				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+				return reply(await game.send({ command: 'move', query: input.query, from: '', room: '', near: '', turn: input.degrees }, signal));
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.remove',
-			description: 'Removes ONE piece of furniture from the VRoom apartment: the last placed one that fits the words (separated by |). When the user names a room ("видали крісло з залу"), pass it in room so only a piece in that room is removed. Pass only the NAME of the piece in query (for example "стіл|table"), never its coordinates. Set all to true when the user says "всі" / "усі" / "all" ("видали всі столи"): then every piece that fits is removed in ONE call. Call it once per request.',
-					input: { type: 'object', properties: { query: { type: 'string', minLength: 1 }, all: { type: 'boolean', description: 'true to remove every piece that fits ("видали всі столи"); leave out to remove one.' }, room: { type: 'string', description: 'The room the piece stands in, as the user said it. Leave out when not said.' }, project: { type: 'string', description: 'The name from the line [VRoom project: NAME]. Leave out when there is no such line.' } }, required: ['query'], additionalProperties: false },
+			description: 'Removes one piece, or every piece that fits when all is true.',
+					input: { type: 'object', properties: { query: { type: 'string', minLength: 1, description: 'Its name, Ukrainian|English: "столи" = "стіл|table", "стільці" = "стілець|chair"' }, all: { type: 'boolean', description: 'true for "всі / все"' }, room: { type: 'string', description: 'The room in the user\'s words' }, project: { type: 'string', description: 'NAME of the [VRoom project: NAME] line' } }, required: ['query'], additionalProperties: false },
 			access: ['delete'],
 			summary: (i: { query: string }) => `Remove "${i.query}" from the VRoom apartment`,
 			run: async (input: { query: string; room?: string; project?: string; all?: boolean }, { signal }) => {
 					const problem = await ensureProject(input.project, signal);
 					if (problem) return { output: problem, isError: true };
-					const answer = await run(`${FIND}\nb.RemoteRemoveIn(${cs(input.query)}, ${cs(input.room ?? '')}, ${input.all ? 'true' : 'false'});\nreturn b.RemoteStatus;`, signal);
-				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
-				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+					return reply(await game.send({ command: 'remove', query: input.query, room: input.room ?? '', all: input.all ?? false }, signal));
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.tidy',
 			description:
-				'Straightens furniture that already stands near another piece (chairs by a table): each one is turned square to the nearest edge, front to the neighbour, centred on that edge and pushed up to it. Use it for "вирівняй стільці", "постав рівно", "підсунь стільці до столу", "поправ/підлаштуй стілець", "розстав гарно". Pass the name of the pieces in query ("стілець|chair"), or "все|all" for everything. One call.',
+				'Straightens pieces that stand by another one (chairs by a table): square to it, centred and pushed up.',
 			input: {
 				type: 'object',
 				properties: {
-					query: { type: 'string', description: 'The pieces to straighten ("стілець|chair"). Leave out to straighten everything: do not ask the user.' },
-					room: { type: 'string', description: 'The room, as the user said it. Leave out when not said.' },
-					project: { type: 'string', description: 'The name from the [VRoom project: NAME] line of the message. Leave out when there is none.' },
-					blocking: { type: 'string', enum: ['ask', 'allow', 'never'], description: 'Leave out (= ask). When the tool answers that the best place is in the way of a door or a window and asks you to check with the user: after "так" call again with "allow", after "ні" with "never".' },
+					query: { type: 'string', description: 'The pieces ("стілець|chair"); leave out for everything' },
+					room: { type: 'string', description: 'The room in the user\'s words' },
+					project: { type: 'string', description: 'NAME of the [VRoom project: NAME] line' },
+					blocking: { type: 'string', enum: ['ask', 'allow', 'never'], description: 'Only after the user answered the question about a door: "так" = allow, "ні" = never' },
 				},
 				additionalProperties: false,
 			},
@@ -299,34 +278,31 @@ export function vroomTools(options: VRoomOptions): Tool[] {
 			run: async (input: { query?: string; room?: string; project?: string; blocking?: 'ask' | 'allow' | 'never' }, { signal }) => {
 				const problem = await ensureProject(input.project, signal);
 				if (problem) return { output: problem, isError: true };
-				const answer = await run(`${FIND}\nb.RemoteOpenings = ${input.blocking === 'allow' ? 1 : input.blocking === 'never' ? 2 : 0};\nb.RemoteTidy(${cs(input.query?.trim() || 'все|all')}, ${cs(input.room ?? '')});\nreturn b.RemoteStatus;`, signal);
-				if (answer.startsWith('ask:')) return { output: `NOTHING WAS MOVED. ${answer.slice(4).trim()}` };
-				if (answer.startsWith('ok:')) return { output: answer.slice(3).trim() };
-				return { output: answer.replace(/^error:/, '').trim(), isError: true };
+				return reply(
+					await game.send({ command: 'tidy', query: input.query?.trim() || 'все|all', room: input.room ?? '', openings: openings(input.blocking) }, signal),
+					'NOTHING WAS MOVED.',
+				);
 			},
 		}),
 		defineTool({
 			name: 'vroom.catalog.list',
 			description:
-				'Lists every model of the VRoom catalog (one per line: its title and its category and tags). Call it when the user asks for a piece that is not in the short list of the skill (a lamp, a plant, a TV stand...) or asks what there is: then pass the exact title (or its main word) as `query` to vroom.furniture.place.',
+				'Lists the models one can place. Only when the user asks what there is.',
 			input: { type: 'object', additionalProperties: false },
 			access: ['read'],
 			run: async (_input: unknown, { signal }) => {
-				const started = await run(`${FIND}\nb.RemoteCatalogList();\nreturn "started";`, signal);
-				if (started.startsWith('error:')) return { output: started.slice(6).trim(), isError: true };
-				const list = await result(signal);
+				const list = reply(await game.send({ command: 'catalog' }, signal));
 				if (list.isError) return list;
 				return { output: await describeByPhotos(list.output, signal) };
 			},
 		}),
 		defineTool({
 			name: 'vroom.furniture.list',
-			description: 'Lists the open VRoom project: the walls and every piece of furniture with its place (x, z in meters) and angle.',
+			description: 'Lists the rooms and every piece that stands in the apartment, with its place.',
 			input: { type: 'object', additionalProperties: false },
 			access: ['read'],
 			run: async (_input: unknown, { signal }) => {
-				const answer = await run(`${FIND}\nreturn b.RemoteDescribe();`, signal);
-				return answer.startsWith('error:') ? { output: answer.slice(6).trim(), isError: true } : answer;
+				return listed(await game.send({ command: 'describe' }, signal));
 			},
 		}),
 	];

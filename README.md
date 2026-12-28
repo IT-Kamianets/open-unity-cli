@@ -34,9 +34,16 @@ The API listens on this computer only. The token is kept in `~/.open-unity/token
 |---|---|
 | `OPEN_UNITY_PROVIDER` | `ollama` (default) or `anthropic` |
 | `OPEN_UNITY_MODEL` | model name, for example `qwen3.5:4b` |
+| `OPEN_UNITY_THINK` | `0` turns the thinking of the model off: much faster on a small video card |
+| `OPEN_UNITY_CONTEXT` | how many tokens the local model sees at once; `8192` leaves more video memory for the model |
+| `OPEN_UNITY_VROOM_ONLY` | `1`: the chat only drives VRoom, with one short instruction (`vroom/system.md`) and only the VRoom tools |
 | `OPEN_UNITY_PROJECT` | Unity project folder |
 | `OPEN_UNITY_FIREBASE_CREDENTIALS` | service account file; turns the Firebase tools on (read only) |
 | `OPEN_UNITY_FIREBASE_WRITE` | `1` allows writes, each still approved by the user |
+
+**VRoom:** the VRoom tools work in the VRoom program (it writes its address to `~/.open-unity/vroom-app.json` while it is open, no Unity needed) and in the Unity Editor in Play Mode. VRoom starts the agent itself when its chat is opened, once `open-unity --serve` has run on the computer.
+
+**A 4 GB video card:** `npm run quick-model` makes the model `openunity-vroom` from a downloaded `qwen3.5:4b` without its picture part, about twice as fast. Start the agent with `OPEN_UNITY_VROOM_ONLY=1 OPEN_UNITY_MODEL=openunity-vroom OPEN_UNITY_THINK=0 OPEN_UNITY_CONTEXT=8192`.
 
 ## Tools
 
